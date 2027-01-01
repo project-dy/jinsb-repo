@@ -6,7 +6,7 @@
 // closed (only the handle on screen) and open. Every message to SpringBoard takes about a millisecond, so a drag
 // sends as few as it can.
 
-const VERSION = "1.1.3";
+const VERSION = "1.1.4";
 const MARGIN = 50;                          // what stays visible of the screen beside an open app
 const HANDLE = [80, 34];                    // its last 30 points are off the edge
 const ROW = HANDLE[1];                      // QuickSwitch: one app
@@ -70,6 +70,7 @@ function unhost() {
   if (!h) return;
   if (on) after(0.4, unfitKeyboard); else unfitKeyboard();    // full size again once the keyboard is gone
   if (h.view) h.view.removeFromSuperview();
+  orientHosted(h, true);
   h.presenter.deactivate();
   h.presenter.invalidate();
   // Only if this tweak brought it forward, and not if it was opened for real since.
@@ -139,12 +140,38 @@ function sceneOf(app) {
   });
   return found;
 }
+let panelOrientation = 1;
+function orientHosted(h, restore) {
+  if (!h || !h.forward || h.app === frontApp || !h.scene.isValid()) return;
+  if (restore ? !h.originalGeometry : !pref("followOrientation")) return;
+  try {
+    const s = h.scene.settings().mutableCopy();
+    if (!has(s, "interfaceOrientation") || !has(s, "setInterfaceOrientation:")) return;
+    const current = Number(s.call("interfaceOrientation"));
+    if (!(current >= 1 && current <= 4)) return;
+    const target = restore ? h.originalGeometry.orientation : panelOrientation;
+    if (!(target >= 1 && target <= 4)) return;
+    let frame = null;
+    if (has(s, "frame") && has(s, "setFrame:")) {
+      const f = s.call("frame");
+      if (f && f[2] > 0 && f[3] > 0) frame = [f[0], f[1], f[2], f[3]];
+    }
+    if (!h.originalGeometry) h.originalGeometry = {orientation: current, frame};
+    const next = restore ? h.originalGeometry.frame : [0, 0, W, H];
+    const resize = frame && next && frame.some((v, i) => v !== next[i]);
+    if (current === target && !resize) return;
+    if (current !== target) s.call("setInterfaceOrientation:", target);
+    if (resize && h.originalGeometry.frame) s.call("setFrame:", next);
+    h.scene.call("updateSettings:withTransitionContext:", s, null);
+  } catch (e) { log("PullOver orientation", String(e)); }
+}
 function host(app, scene) {
   const forward = !scene.settings().isForeground();
   if (forward) setForeground(scene, true);
   const presenter = scene.uiPresentationManager().call("createPresenterWithIdentifier:", "com.johndie.pullover." + ++made);    // SpringBoard ends if a name is in use
   if (!presenter) { if (forward) setForeground(scene, false); return false; }
   hosted = { app, presenter, scene, forward, view: null, keyboard: null };
+  orientHosted(hosted, false);
   presenter.activate();
   const view = hosted.view = presenter.presentationView();
   if (!view) { unhost(); return false; }
@@ -509,7 +536,8 @@ function build() {
   const app = cls("UIApplication").sharedApplication(), scene = app.windowSceneManager().embeddedDisplayWindowScene();
   if (!scene) return log("no window scene");
   const size = scene.screen().bounds();
-  landscape = app.activeInterfaceOrientation() >= 3;
+  panelOrientation = Number(app.activeInterfaceOrientation()) || 1;
+  landscape = panelOrientation >= 3;
   const shortSide = Math.min(size[2], size[3]), longSide = Math.max(size[2], size[3]);
   W = landscape ? longSide : shortSide;
   H = landscape ? shortSide : longSide;
@@ -644,7 +672,11 @@ hook("SBLockStateAggregator", "_updateLockState", (self, orig) => { orig(); if (
 // SBWallpaperController is told about every rotation.
 hook("SBWallpaperController", "activeInterfaceOrientationDidChangeToOrientation:willAnimateWithDuration:fromOrientation:", (self, orig, to) => {
   orig();
-  if (to >= 1 && to <= 4) rotatePanel(to >= 3);
+  if (to >= 1 && to <= 4) {
+    panelOrientation = Number(to);
+    rotatePanel(to >= 3);
+    if (hosted && !(landscape && pref("hideInLandscape"))) inTurn(() => orientHosted(hosted, false));
+  }
   if (ui) updateVisibility(locked());
 });
 // As the trip home starts, together with iOS's own animation. unlockedEnvironmentMode 1 = Home Screen.

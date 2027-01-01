@@ -1,7 +1,7 @@
 {
   "id": "com.johndie.pulloverpro",
   "name": "PullOver Pro",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "author": "c1d3r, Jond_ie",
   "section": "System",
   "description": "Pull a second app over the one you're using. Hold the handle to pick from your recent apps or favorites. Original by c1d3r.",
@@ -74,6 +74,12 @@
       "title": "Hide in landscape",
       "kind": "switch",
       "default": true
+    },
+    {
+      "key": "followOrientation",
+      "title": "Rotate hosted app (experimental)",
+      "kind": "switch",
+      "default": false
     },
     {
       "key": "haptics",
