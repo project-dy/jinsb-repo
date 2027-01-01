@@ -6,13 +6,13 @@
   {
    "id": "com.johndie.pulloverpro",
    "name": "PullOver Pro",
-   "version": "1.1.7",
+   "version": "1.1.8",
    "author": "c1d3r, Jond_ie",
    "description": "Pull a second app over the one you're using. Hold the handle to pick from your recent apps or favorites. Original by c1d3r.",
    "section": "System",
    "only": "bar",
-   "file": "packages/com.johndie.pulloverpro-1.1.7.json",
-   "sha256": "3e4071ad6ec6803682ce39da2a96c98e495fbba4c29358c69c258e89949ce8ab",
+   "file": "packages/com.johndie.pulloverpro-1.1.8.json",
+   "sha256": "ef71391c3ac52b05b29ecb4cb30805c5d6dca4ebd0fcc0b710a4d5ed16a974a6",
    "icon": "tweaks/PullOverPro/icon.png"
   }
  ]

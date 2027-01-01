@@ -6,7 +6,7 @@
 // closed (only the handle on screen) and open. Every message to SpringBoard takes about a millisecond, so a drag
 // sends as few as it can.
 
-const VERSION = "1.1.7";
+const VERSION = "1.1.8";
 const MARGIN = 50;                          // what stays visible of the screen beside an open app
 const HANDLE = [80, 34];                    // its last 30 points are off the edge
 const ROW = HANDLE[1];                      // QuickSwitch: one app
@@ -446,7 +446,19 @@ function shadow(view) {
   layer.call("setShadowOffset:", [0, 0]);
 }
 let rotationId = 0;
-function verifyRotation() {
+function reconnectPanel(id, previous) {
+  if (!previous || id !== rotationId || previous !== hosted || !open || drag ||
+      !ui || ui.hidden || !on || previous.app !== pinned || frontApp === pinned || locked()) return;
+  stopHosting();
+  const token = openId;
+  after(0.12, () => {
+    if (token !== openId || hosted || !open || !ui || ui.hidden || !on ||
+        previous.app !== pinned || frontApp === pinned || locked()) return;
+    beginHosting();
+  });
+}
+function verifyRotation(reconnect) {
+  const previous = reconnect && open ? hosted : null;
   const id = ++rotationId;
   after(0.55, () => {
     if (!ui || id !== rotationId || drag) return;
@@ -457,6 +469,7 @@ function verifyRotation() {
     if (bounds[2] !== W || bounds[3] !== H) ui.window.call("setBounds:", [0, 0, W, H]);
     if (!open) ui.content.setHidden_(true);
     updateVisibility(locked());
+    reconnectPanel(id, previous);
   });
 }
 function rotatePanel(wide) {
@@ -668,7 +681,7 @@ hook("SBWallpaperController", "activeInterfaceOrientationDidChangeToOrientation:
   orig();
   if (to >= 1 && to <= 4) {
     rotatePanel(to >= 3);
-    if (ui) verifyRotation();
+    if (ui) verifyRotation(true);
   }
   if (ui) updateVisibility(locked());
 });
