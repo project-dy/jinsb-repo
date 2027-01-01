@@ -1,3 +1,4 @@
+// Modified 2027-01-01: resize the overlay and hosted view on rotation.
 // PullOver Pro for jinsb, iOS 27.
 // Original by c1d3r (Will Smillie), GPL-3.0. iOS 15 to 27 port and this version by Jond_ie.
 //
@@ -5,7 +6,7 @@
 // closed (only the handle on screen) and open. Every message to SpringBoard takes about a millisecond, so a drag
 // sends as few as it can.
 
-const VERSION = "1.1.2";
+const VERSION = "1.1.3";
 const MARGIN = 50;                          // what stays visible of the screen beside an open app
 const HANDLE = [80, 34];                    // its last 30 points are off the edge
 const ROW = HANDLE[1];                      // QuickSwitch: one app
@@ -154,9 +155,7 @@ function host(app, scene) {
     context.call("setBackgroundColorWhileHosting:", color("clearColor"));
     view.call("setCurrentPresentationContext:", context);
   }
-  const scale = travel() / W;
-  view.call("setTransform:", [scale, 0, 0, scale, 0, 0]);
-  view.call("setFrame:", [0, 0, travel(), H * scale]);
+  fitPanelView(view);
   view.call("setAlpha:", 0);
   ui.content.addSubview_(view);
   const h = hosted;
@@ -437,6 +436,36 @@ function shadow(view) {
   layer.call("setShadowRadius:", 4);
   layer.call("setShadowOffset:", [0, 0]);
 }
+function rotatePanel(wide) {
+  landscape = wide;
+  if (!ui || (W > H) === wide) return;
+  const fraction = (handleY + HANDLE[1] / 2) / H;
+  if (drag && !open) closeNow();
+  else endMenu();
+  drag = null;
+  keyTop = null;
+  const previous = W;
+  W = H;
+  H = previous;
+  handleY = fraction * H - HANDLE[1] / 2;
+  ui.window.call("setFrame:", [0, 0, W, H]);
+  ui.backdrop.call("setFrame:", [0, 0, W, H]);
+  ui.box.call("setCenter:", [W / 2, H / 2]);
+  ui.hint.call("setCenter:", [W / 2, (H + BOX) / 2 + 38]);
+  layout();
+  if (hosted && hosted.view) fitPanelView(hosted.view);
+  move(open ? 1 : 0);
+  if (!open) startIdle();
+}
+
+function fitPanelView(view) {
+  const scale = travel() / W;
+  view.call("setTransform:", [1, 0, 0, 1, 0, 0]);
+  view.call("setFrame:", [0, 0, W, H]);
+  view.call("setTransform:", [scale, 0, 0, scale, 0, 0]);
+  view.call("setCenter:", [travel() / 2, H * scale / 2]);
+}
+
 function layout() {                         // sizes and sides, again when a setting changes
   const l = left(), height = H * travel() / W;
   ui.slider.call("setTransform:", [1, 0, 0, 1, 0, 0]);
@@ -480,7 +509,10 @@ function build() {
   const app = cls("UIApplication").sharedApplication(), scene = app.windowSceneManager().embeddedDisplayWindowScene();
   if (!scene) return log("no window scene");
   const size = scene.screen().bounds();
-  W = Math.min(size[2], size[3]); H = Math.max(size[2], size[3]);
+  landscape = app.activeInterfaceOrientation() >= 3;
+  const shortSide = Math.min(size[2], size[3]), longSide = Math.max(size[2], size[3]);
+  W = landscape ? longSide : shortSide;
+  H = landscape ? shortSide : longSide;
   state = make("NSUserDefaults").call("initWithSuiteName:", "com.johndie.pullover.jinsb");
 
   // Touches that hit nothing of ours go to what is below: both classes are made for that.
@@ -543,7 +575,6 @@ function build() {
   handleY = Number(state.call("objectForKey:", "handleY")) || H * 0.6;
   layout();
   pin(state.call("stringForKey:", "pinned") || "com.apple.MobileSMS");
-  landscape = app.activeInterfaceOrientation() >= 3;
   updateVisibility(locked());
   startIdle();
   log("PullOver Pro", VERSION, "ready, screen", W + " x " + H);
@@ -613,7 +644,7 @@ hook("SBLockStateAggregator", "_updateLockState", (self, orig) => { orig(); if (
 // SBWallpaperController is told about every rotation.
 hook("SBWallpaperController", "activeInterfaceOrientationDidChangeToOrientation:willAnimateWithDuration:fromOrientation:", (self, orig, to) => {
   orig();
-  landscape = to >= 3;
+  if (to >= 1 && to <= 4) rotatePanel(to >= 3);
   if (ui) updateVisibility(locked());
 });
 // As the trip home starts, together with iOS's own animation. unlockedEnvironmentMode 1 = Home Screen.
