@@ -6,7 +6,7 @@
 // closed (only the handle on screen) and open. Every message to SpringBoard takes about a millisecond, so a drag
 // sends as few as it can.
 
-const VERSION = "1.1.9";
+const VERSION = "1.1.10";
 const MARGIN = 50;                          // what stays visible of the screen beside an open app
 const HANDLE = [80, 34];                    // its last 30 points are off the edge
 const ROW = HANDLE[1];                      // QuickSwitch: one app
@@ -223,6 +223,7 @@ function startIdle() {
 }
 function show() {
   if (!pinned) return;
+  alignWindow();
   idleId++;
   endMenu();
   setNubbed(false);
@@ -461,14 +462,19 @@ function reconnectPanel(id, previous) {
     });
   });
 }
+// A bounds change preserves the old center. Both must follow the same orientation.
+function alignWindow() {
+  ui.window.call("setBounds:", [0, 0, W, H]);
+  ui.window.call("setCenter:", [W / 2, H / 2]);
+}
 function alignHome() {
+  const generation = rotationId;
   after(0.6, () => {
-    if (!ui || !on || frontApp || drag || menu || locked()) return;
+    if (generation !== rotationId || !ui || !on || frontApp || drag || menu || locked()) return;
     const orientation = Number(cls("UIApplication").sharedApplication().activeInterfaceOrientation());
     if (orientation !== 1 && orientation !== 2) return;
     rotatePanel(false);
-    ui.window.call("setBounds:", [0, 0, W, H]);
-    ui.window.call("setCenter:", [W / 2, H / 2]);
+    alignWindow();
     layout();
     move(open ? 1 : 0);
     updateVisibility(false);
@@ -478,11 +484,11 @@ function verifyRotation(reconnect) {
   const previous = reconnect && open ? hosted : null;
   const id = ++rotationId;
   after(0.55, () => {
-    if (!ui || id !== rotationId || drag) return;
+    if (!ui || id !== rotationId) return;
+    if (drag) { alignWindow(); return; }
     const actual = Number(cls("UIApplication").sharedApplication().activeInterfaceOrientation());
     if (actual >= 1 && actual <= 4) rotatePanel(actual >= 3);
-    const bounds = ui.window.bounds();
-    if (bounds[2] !== W || bounds[3] !== H) ui.window.call("setBounds:", [0, 0, W, H]);
+    alignWindow();
     if (!open) ui.content.setHidden_(true);
     updateVisibility(locked());
     reconnectPanel(id, previous);
@@ -501,7 +507,7 @@ function rotatePanel(wide) {
   H = previous;
   handleY = fraction * H - HANDLE[1] / 2;
   ui.content.setHidden_(!open);
-  ui.window.call("setBounds:", [0, 0, W, H]);
+  alignWindow();
   ui.backdrop.call("setFrame:", [0, 0, W, H]);
   ui.box.call("setCenter:", [W / 2, H / 2]);
   ui.hint.call("setCenter:", [W / 2, (H + BOX) / 2 + 38]);
@@ -567,7 +573,7 @@ function build() {
   const window = make("SBFTouchPassThroughWindow").call("initWithWindowScene:role:debugName:", scene, null, "PullOver");
   ui = { window, scene, hidden: true, target: make(TARGET) };
   window.setHidden_(true);
-  window.call("setBounds:", [0, 0, W, H]);
+  alignWindow();
   window.call("setWindowLevel:", 1999);                       // below alerts
   window.setBackgroundColor_(color("clearColor"));
   whenGone(window, "setHidden:", 1);
