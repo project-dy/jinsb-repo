@@ -1,4 +1,4 @@
-// Modified 2027-01-01: resize the overlay and hosted view on rotation.
+// Modified 2027-01-01: scale only the portrait container on rotation.
 // PullOver Pro for jinsb, iOS 27.
 // Original by c1d3r (Will Smillie), GPL-3.0. iOS 15 to 27 port and this version by Jond_ie.
 //
@@ -6,7 +6,7 @@
 // closed (only the handle on screen) and open. Every message to SpringBoard takes about a millisecond, so a drag
 // sends as few as it can.
 
-const VERSION = "1.1.6";
+const VERSION = "1.1.7";
 const MARGIN = 50;                          // what stays visible of the screen beside an open app
 const HANDLE = [80, 34];                    // its last 30 points are off the edge
 const ROW = HANDLE[1];                      // QuickSwitch: one app
@@ -70,7 +70,6 @@ function unhost() {
   if (!h) return;
   if (on) after(0.4, unfitKeyboard); else unfitKeyboard();    // full size again once the keyboard is gone
   if (h.view) h.view.removeFromSuperview();
-  orientHosted(h, true);
   h.presenter.deactivate();
   h.presenter.invalidate();
   // Only if this tweak brought it forward, and not if it was opened for real since.
@@ -101,7 +100,7 @@ function fitKeyboard(window) {
   window = window || keyboardWindow();
   if (!window) return;                      // made when an app first needs it: the hook below comes back
   const layer = keys = window.layer();
-  for (const [path, value] of [["transform.scale", travel() / W], ["transform.translation.x", (left() ? -1 : 1) * MARGIN / 2]]) {
+  for (const [path, value] of [["transform.scale", landscape ? 1 : travel() / W], ["transform.translation.x", landscape ? 0 : (left() ? -1 : 1) * MARGIN / 2]]) {
     const a = cls("CABasicAnimation").call("animationWithKeyPath:", path);
     a.call("setFromValue:", value);
     a.call("setToValue:", value);
@@ -140,32 +139,6 @@ function sceneOf(app) {
   });
   return found;
 }
-let panelOrientation = 1;
-function orientHosted(h, restore) {
-  if (!h || !h.forward || h.app === frontApp || !h.scene.isValid()) return;
-  if (!restore && !h.ready) return;
-  if (restore ? !h.originalGeometry : !pref("followOrientation")) return;
-  try {
-    const s = h.scene.settings().mutableCopy();
-    if (!has(s, "interfaceOrientation") || !has(s, "setInterfaceOrientation:")) return;
-    const current = Number(s.call("interfaceOrientation"));
-    if (!(current >= 1 && current <= 4)) return;
-    const target = restore ? h.originalGeometry.orientation : panelOrientation;
-    if (!(target >= 1 && target <= 4)) return;
-    let frame = null;
-    if (has(s, "frame") && has(s, "setFrame:")) {
-      const f = s.call("frame");
-      if (f && f[2] > 0 && f[3] > 0) frame = [f[0], f[1], f[2], f[3]];
-    }
-    if (!h.originalGeometry) h.originalGeometry = {orientation: current, frame};
-    const next = restore ? h.originalGeometry.frame : [0, 0, W, H];
-    const resize = frame && next && frame.some((v, i) => v !== next[i]);
-    if (current === target && !resize) return;
-    if (current !== target) s.call("setInterfaceOrientation:", target);
-    if (resize && h.originalGeometry.frame) s.call("setFrame:", next);
-    h.scene.call("updateSettings:withTransitionContext:", s, null);
-  } catch (e) { log("PullOver orientation", String(e)); }
-}
 function host(app, scene) {
   const forward = !scene.settings().isForeground();
   if (forward) setForeground(scene, true);
@@ -182,7 +155,9 @@ function host(app, scene) {
     context.call("setBackgroundColorWhileHosting:", color("clearColor"));
     view.call("setCurrentPresentationContext:", context);
   }
-  fitPanelView(view);
+  const scale = nativeWidth() / Math.min(W, H);
+  view.call("setTransform:", [scale, 0, 0, scale, 0, 0]);
+  view.call("setFrame:", [0, 0, nativeWidth(), nativeHeight()]);
   view.call("setAlpha:", 0);
   ui.content.addSubview_(view);
   const h = hosted;
@@ -194,32 +169,9 @@ function host(app, scene) {
 const SETTLE = 0.08, GIVE_UP = 1.5;
 function reveal(h, waited) {
   if (h !== hosted) return;
-  const status = Number(h.scene.contentState());
-  if (status !== 2) {
-    if (waited >= GIVE_UP) say("Waiting for app content (" + status + "). Try opening the app first.");
-    const delay = waited < GIVE_UP ? 0.06 : 0.4;
-    if (waited < 8) after(delay, () => reveal(h, waited + delay));
-    else say("App not ready (" + status + "). Close this panel and reopen the app.");
-    return;
-  }
-  ui.message.setHidden_(true);
-  ui.symbol.setHidden_(true);
+  if (waited < GIVE_UP && h.scene.contentState() !== 2) { after(0.03, () => reveal(h, waited + 0.03)); return; }
   ui.spinner.stopAnimating();
-  h.ready = true;
-  fitPanelView(h.view);
   animate(0.15, 2, () => h.view.call("setAlpha:", 1));
-  after(0.18, () => syncPresentation(h));
-}
-function syncPresentation(h) {
-  if (!h || h !== hosted || !h.ready || !open) return;
-  inTurn(() => {
-    if (h !== hosted || !open) return;
-    orientHosted(h, false);
-    after(0.35, () => {
-      if (h !== hosted || !open || !h.scene.isValid()) return;
-      fitPanelView(h.view);
-    });
-  });
 }
 // Not before the app is open: while it is being dragged, the keyboard still belongs to the app behind it.
 function takeKeyboard() {
@@ -249,7 +201,11 @@ function beginHosting() {
 }
 
 // ---- moving ----
-const travel = () => W - MARGIN;
+// Keep the hosted app in the original portrait coordinate system.
+const nativeWidth = () => Math.min(W, H) - MARGIN;
+const nativeHeight = () => Math.max(W, H) * nativeWidth() / Math.min(W, H);
+const panelScale = () => Math.min(1, H * 0.94 / nativeHeight());
+const travel = () => nativeWidth() * panelScale();
 function move(progress) {                   // 0 closed, 1 open
   const x = travel() * progress;
   ui.slider.call("setTransform:", [1, 0, 0, 1, left() ? x : -x, 0]);
@@ -271,7 +227,6 @@ function show() {
   endMenu();
   setNubbed(false);
   open = true;
-  if (hosted && hosted.ready) syncPresentation(hosted);
   ui.content.setHidden_(false);
   animate(0.3, 2, () => move(1));
   if (hosted && !hosted.keyboard) takeKeyboard();             // loaded during the drag, or opened again while closing
@@ -347,7 +302,7 @@ function appName(app) {
 }
 function showMenu() {
   if (menu || open) return;
-  const reach = H * travel() / W, apps = quickSwitchApps().slice(0, Math.floor(reach / ROW));
+  const reach = nativeHeight() * panelScale(), apps = quickSwitchApps().slice(0, Math.floor(reach / ROW));
   if (!apps.length) return;
   idleId++;
   setNubbed(false);
@@ -442,7 +397,7 @@ function letGo() {
 
 // ---- window ----
 function placeHandle(y) {
-  const height = H * travel() / W;
+  const height = nativeHeight() * panelScale();
   handleY = clamp(y, (H - height) / 2, (H + height) / 2 - HANDLE[1]);
   shownY = placeFor(handleY);
   const l = left(), x = (l ? travel() - 30 : 0) + (nubbed ? (l ? -40 : 40) : 0);
@@ -497,12 +452,10 @@ function verifyRotation() {
     if (!ui || id !== rotationId || drag) return;
     const actual = Number(cls("UIApplication").sharedApplication().activeInterfaceOrientation());
     if (actual < 1 || actual > 4 || !actual) return;
-    panelOrientation = actual;
     rotatePanel(actual >= 3);
     const bounds = ui.window.bounds();
     if (bounds[2] !== W || bounds[3] !== H) ui.window.call("setBounds:", [0, 0, W, H]);
     if (!open) ui.content.setHidden_(true);
-    if (open && hosted) syncPresentation(hosted);
     updateVisibility(locked());
   });
 }
@@ -524,38 +477,21 @@ function rotatePanel(wide) {
   ui.box.call("setCenter:", [W / 2, H / 2]);
   ui.hint.call("setCenter:", [W / 2, (H + BOX) / 2 + 38]);
   layout();
-  if (hosted && hosted.view) fitPanelView(hosted.view);
   move(open ? 1 : 0);
+  if (open && hosted) fitKeyboard();
   if (!open) startIdle();
 }
 
-function fitPanelView(view) {
-  let w = W, h = H;
-  try {
-    const settings = hosted.scene.settings();
-    const f = has(settings, "frame") ? settings.call("frame") : null;
-    if (f && f[2] > 0 && f[3] > 0) {
-      w = f[2]; h = f[3];
-    } else if (landscape && !pref("followOrientation")) {
-      w = H; h = W;
-    }
-  } catch (e) { log("PullOver frame", String(e)); }
-  const height = H * travel() / W;
-  const scale = Math.min(travel() / w, height / h);
-  view.call("setTransform:", [1, 0, 0, 1, 0, 0]);
-  view.call("setBounds:", [0, 0, w, h]);
-  view.call("setCenter:", [travel() / 2, height / 2]);
-  view.call("setTransform:", [scale, 0, 0, scale, 0, 0]);
-}
-
 function layout() {                         // sizes and sides, again when a setting changes
-  const l = left(), height = H * travel() / W;
+  const l = left(), height = nativeHeight(), width = nativeWidth(), factor = panelScale();
   ui.slider.call("setTransform:", [1, 0, 0, 1, 0, 0]);
-  ui.slider.call("setFrame:", [l ? -travel() : travel(), 0, W, H]);
-  ui.content.call("setFrame:", [l ? 0 : MARGIN, (H - height) / 2, travel(), height]);
-  ui.spinner.call("setCenter:", [travel() / 2, height / 2]);
-  ui.symbol.call("setFrame:", [travel() / 2 - 60, height / 2 - 120, 120, 120]);
-  ui.message.call("setFrame:", [16, height / 2 + 20, travel() - 32, 80]);
+  ui.slider.call("setFrame:", [l ? -travel() : W - MARGIN, 0, travel() + MARGIN, H]);
+  ui.content.call("setBounds:", [0, 0, width, height]);
+  ui.content.call("setCenter:", [(l ? 0 : MARGIN) + travel() / 2, H / 2]);
+  ui.content.call("setTransform:", [factor, 0, 0, factor, 0, 0]);
+  ui.spinner.call("setCenter:", [width / 2, height / 2]);
+  ui.symbol.call("setFrame:", [width / 2 - 60, height / 2 - 120, 120, 120]);
+  ui.message.call("setFrame:", [16, height / 2 + 20, width - 32, 80]);
   ui.blur.setEffect_(cls("UIBlurEffect").call("effectWithStyle:", pref("darkHandle") ? 2 : 4));     // dark, regular
   nubbed = !!Number(state.call("objectForKey:", "nubbed") || 0);
   shapeHandle();
@@ -591,7 +527,7 @@ function build() {
   const app = cls("UIApplication").sharedApplication(), scene = app.windowSceneManager().embeddedDisplayWindowScene();
   if (!scene) return log("no window scene");
   const size = scene.screen().bounds();
-  panelOrientation = Number(app.activeInterfaceOrientation()) || 1;
+  const panelOrientation = Number(app.activeInterfaceOrientation()) || 1;
   landscape = panelOrientation >= 3;
   const shortSide = Math.min(size[2], size[3]), longSide = Math.max(size[2], size[3]);
   W = landscape ? longSide : shortSide;
@@ -731,10 +667,8 @@ hook("SBLockStateAggregator", "_updateLockState", (self, orig) => { orig(); if (
 hook("SBWallpaperController", "activeInterfaceOrientationDidChangeToOrientation:willAnimateWithDuration:fromOrientation:", (self, orig, to) => {
   orig();
   if (to >= 1 && to <= 4) {
-    panelOrientation = Number(to);
     rotatePanel(to >= 3);
     if (ui) verifyRotation();
-    if (hosted && !(landscape && pref("hideInLandscape"))) syncPresentation(hosted);
   }
   if (ui) updateVisibility(locked());
 });
