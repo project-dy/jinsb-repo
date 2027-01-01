@@ -6,7 +6,7 @@
 // closed (only the handle on screen) and open. Every message to SpringBoard takes about a millisecond, so a drag
 // sends as few as it can.
 
-const VERSION = "1.1.5";
+const VERSION = "1.1.6";
 const MARGIN = 50;                          // what stays visible of the screen beside an open app
 const HANDLE = [80, 34];                    // its last 30 points are off the edge
 const ROW = HANDLE[1];                      // QuickSwitch: one app
@@ -143,6 +143,7 @@ function sceneOf(app) {
 let panelOrientation = 1;
 function orientHosted(h, restore) {
   if (!h || !h.forward || h.app === frontApp || !h.scene.isValid()) return;
+  if (!restore && !h.ready) return;
   if (restore ? !h.originalGeometry : !pref("followOrientation")) return;
   try {
     const s = h.scene.settings().mutableCopy();
@@ -171,7 +172,6 @@ function host(app, scene) {
   const presenter = scene.uiPresentationManager().call("createPresenterWithIdentifier:", "com.johndie.pullover." + ++made);    // SpringBoard ends if a name is in use
   if (!presenter) { if (forward) setForeground(scene, false); return false; }
   hosted = { app, presenter, scene, forward, view: null, keyboard: null };
-  orientHosted(hosted, false);
   presenter.activate();
   const view = hosted.view = presenter.presentationView();
   if (!view) { unhost(); return false; }
@@ -194,9 +194,32 @@ function host(app, scene) {
 const SETTLE = 0.08, GIVE_UP = 1.5;
 function reveal(h, waited) {
   if (h !== hosted) return;
-  if (waited < GIVE_UP && h.scene.contentState() !== 2) { after(0.03, () => reveal(h, waited + 0.03)); return; }
+  const status = Number(h.scene.contentState());
+  if (status !== 2) {
+    if (waited >= GIVE_UP) say("Waiting for app content (" + status + "). Try opening the app first.");
+    const delay = waited < GIVE_UP ? 0.06 : 0.4;
+    if (waited < 8) after(delay, () => reveal(h, waited + delay));
+    else say("App not ready (" + status + "). Close this panel and reopen the app.");
+    return;
+  }
+  ui.message.setHidden_(true);
+  ui.symbol.setHidden_(true);
   ui.spinner.stopAnimating();
+  h.ready = true;
+  fitPanelView(h.view);
   animate(0.15, 2, () => h.view.call("setAlpha:", 1));
+  after(0.18, () => syncPresentation(h));
+}
+function syncPresentation(h) {
+  if (!h || h !== hosted || !h.ready || !open) return;
+  inTurn(() => {
+    if (h !== hosted || !open) return;
+    orientHosted(h, false);
+    after(0.35, () => {
+      if (h !== hosted || !open || !h.scene.isValid()) return;
+      fitPanelView(h.view);
+    });
+  });
 }
 // Not before the app is open: while it is being dragged, the keyboard still belongs to the app behind it.
 function takeKeyboard() {
@@ -248,6 +271,7 @@ function show() {
   endMenu();
   setNubbed(false);
   open = true;
+  if (hosted && hosted.ready) syncPresentation(hosted);
   ui.content.setHidden_(false);
   animate(0.3, 2, () => move(1));
   if (hosted && !hosted.keyboard) takeKeyboard();             // loaded during the drag, or opened again while closing
@@ -478,7 +502,7 @@ function verifyRotation() {
     const bounds = ui.window.bounds();
     if (bounds[2] !== W || bounds[3] !== H) ui.window.call("setBounds:", [0, 0, W, H]);
     if (!open) ui.content.setHidden_(true);
-    if (open && hosted) inTurn(() => orientHosted(hosted, false));
+    if (open && hosted) syncPresentation(hosted);
     updateVisibility(locked());
   });
 }
@@ -506,11 +530,22 @@ function rotatePanel(wide) {
 }
 
 function fitPanelView(view) {
-  const scale = travel() / W;
+  let w = W, h = H;
+  try {
+    const settings = hosted.scene.settings();
+    const f = has(settings, "frame") ? settings.call("frame") : null;
+    if (f && f[2] > 0 && f[3] > 0) {
+      w = f[2]; h = f[3];
+    } else if (landscape && !pref("followOrientation")) {
+      w = H; h = W;
+    }
+  } catch (e) { log("PullOver frame", String(e)); }
+  const height = H * travel() / W;
+  const scale = Math.min(travel() / w, height / h);
   view.call("setTransform:", [1, 0, 0, 1, 0, 0]);
-  view.call("setFrame:", [0, 0, W, H]);
+  view.call("setBounds:", [0, 0, w, h]);
+  view.call("setCenter:", [travel() / 2, height / 2]);
   view.call("setTransform:", [scale, 0, 0, scale, 0, 0]);
-  view.call("setCenter:", [travel() / 2, H * scale / 2]);
 }
 
 function layout() {                         // sizes and sides, again when a setting changes
@@ -699,7 +734,7 @@ hook("SBWallpaperController", "activeInterfaceOrientationDidChangeToOrientation:
     panelOrientation = Number(to);
     rotatePanel(to >= 3);
     if (ui) verifyRotation();
-    if (hosted && !(landscape && pref("hideInLandscape"))) inTurn(() => orientHosted(hosted, false));
+    if (hosted && !(landscape && pref("hideInLandscape"))) syncPresentation(hosted);
   }
   if (ui) updateVisibility(locked());
 });
