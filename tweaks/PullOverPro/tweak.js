@@ -6,7 +6,7 @@
 // closed (only the handle on screen) and open. Every message to SpringBoard takes about a millisecond, so a drag
 // sends as few as it can.
 
-const VERSION = "1.1.8";
+const VERSION = "1.1.9";
 const MARGIN = 50;                          // what stays visible of the screen beside an open app
 const HANDLE = [80, 34];                    // its last 30 points are off the edge
 const ROW = HANDLE[1];                      // QuickSwitch: one app
@@ -232,7 +232,7 @@ function show() {
   if (hosted && !hosted.keyboard) takeKeyboard();             // loaded during the drag, or opened again while closing
   beginHosting();
 }
-function close() {
+function close(onClosed) {
   endMenu();
   open = false;
   const id = ++openId;
@@ -244,6 +244,7 @@ function close() {
     stopHosting();
     ui.spinner.stopAnimating();
     settle();
+    if (onClosed) onClosed(openId);
   });
   startIdle();
 }
@@ -449,12 +450,28 @@ let rotationId = 0;
 function reconnectPanel(id, previous) {
   if (!previous || id !== rotationId || previous !== hosted || !open || drag ||
       !ui || ui.hidden || !on || previous.app !== pinned || frontApp === pinned || locked()) return;
-  stopHosting();
-  const token = openId;
-  after(0.12, () => {
-    if (token !== openId || hosted || !open || !ui || ui.hidden || !on ||
-        previous.app !== pinned || frontApp === pinned || locked()) return;
-    beginHosting();
+  // Use the same hide, keyboard teardown and fresh presentation as a manual toggle.
+  const display = frontApp;
+  close(token => {
+    after(0.22, () => {
+      if (id !== rotationId || token !== openId || open || hosted || drag || menu ||
+          !ui || ui.hidden || !on || display !== frontApp || previous.app !== pinned ||
+          frontApp === pinned || locked()) return;
+      show();
+    });
+  });
+}
+function alignHome() {
+  after(0.6, () => {
+    if (!ui || !on || frontApp || drag || menu || locked()) return;
+    const orientation = Number(cls("UIApplication").sharedApplication().activeInterfaceOrientation());
+    if (orientation !== 1 && orientation !== 2) return;
+    rotatePanel(false);
+    ui.window.call("setBounds:", [0, 0, W, H]);
+    ui.window.call("setCenter:", [W / 2, H / 2]);
+    layout();
+    move(open ? 1 : 0);
+    updateVisibility(false);
   });
 }
 function verifyRotation(reconnect) {
@@ -463,8 +480,7 @@ function verifyRotation(reconnect) {
   after(0.55, () => {
     if (!ui || id !== rotationId || drag) return;
     const actual = Number(cls("UIApplication").sharedApplication().activeInterfaceOrientation());
-    if (actual < 1 || actual > 4 || !actual) return;
-    rotatePanel(actual >= 3);
+    if (actual >= 1 && actual <= 4) rotatePanel(actual >= 3);
     const bounds = ui.window.bounds();
     if (bounds[2] !== W || bounds[3] !== H) ui.window.call("setBounds:", [0, 0, W, H]);
     if (!open) ui.content.setHidden_(true);
@@ -698,6 +714,7 @@ hook("SBFluidSwitcherViewController", "layoutStateTransitionCoordinator:transiti
 hook("SpringBoard", "frontDisplayDidChange:", (self, orig, display) => {
   orig();
   frontApp = has(display, "bundleIdentifier") ? display.bundleIdentifier() : null;
+  if (!frontApp && ui) alignHome();
   if (!open) return;
   if (frontApp === pinned || (!frontApp && pref("closeOnHome"))) return close();
   if (frontApp) return;
