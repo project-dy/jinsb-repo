@@ -6,7 +6,7 @@
 // closed (only the handle on screen) and open. Every message to SpringBoard takes about a millisecond, so a drag
 // sends as few as it can.
 
-const VERSION = "1.1.4";
+const VERSION = "1.1.5";
 const MARGIN = 50;                          // what stays visible of the screen beside an open app
 const HANDLE = [80, 34];                    // its last 30 points are off the edge
 const ROW = HANDLE[1];                      // QuickSwitch: one app
@@ -248,6 +248,7 @@ function show() {
   endMenu();
   setNubbed(false);
   open = true;
+  ui.content.setHidden_(false);
   animate(0.3, 2, () => move(1));
   if (hosted && !hosted.keyboard) takeKeyboard();             // loaded during the drag, or opened again while closing
   beginHosting();
@@ -259,7 +260,8 @@ function close() {
   endKeyboard();
   animate(0.3, 2, () => move(0));
   after(0.32, () => {
-    if (open || id !== openId) return;
+    if (open || id !== openId || (drag && drag.sideways)) return;
+    ui.content.setHidden_(true);
     stopHosting();
     ui.spinner.stopAnimating();
     settle();
@@ -269,6 +271,7 @@ function close() {
 function closeNow() {                       // no animation: a setting changed, or the tweak was switched off
   endMenu();
   open = false; drag = null; idleId++;
+  ui.content.setHidden_(true);
   stopHosting();
   ui.spinner.stopAnimating();
   ui.backdrop.call("setAlpha:", 0);
@@ -463,6 +466,22 @@ function shadow(view) {
   layer.call("setShadowRadius:", 4);
   layer.call("setShadowOffset:", [0, 0]);
 }
+let rotationId = 0;
+function verifyRotation() {
+  const id = ++rotationId;
+  after(0.55, () => {
+    if (!ui || id !== rotationId || drag) return;
+    const actual = Number(cls("UIApplication").sharedApplication().activeInterfaceOrientation());
+    if (actual < 1 || actual > 4 || !actual) return;
+    panelOrientation = actual;
+    rotatePanel(actual >= 3);
+    const bounds = ui.window.bounds();
+    if (bounds[2] !== W || bounds[3] !== H) ui.window.call("setBounds:", [0, 0, W, H]);
+    if (!open) ui.content.setHidden_(true);
+    if (open && hosted) inTurn(() => orientHosted(hosted, false));
+    updateVisibility(locked());
+  });
+}
 function rotatePanel(wide) {
   landscape = wide;
   if (!ui || (W > H) === wide) return;
@@ -475,7 +494,8 @@ function rotatePanel(wide) {
   W = H;
   H = previous;
   handleY = fraction * H - HANDLE[1] / 2;
-  ui.window.call("setFrame:", [0, 0, W, H]);
+  ui.content.setHidden_(!open);
+  ui.window.call("setBounds:", [0, 0, W, H]);
   ui.backdrop.call("setFrame:", [0, 0, W, H]);
   ui.box.call("setCenter:", [W / 2, H / 2]);
   ui.hint.call("setCenter:", [W / 2, (H + BOX) / 2 + 38]);
@@ -547,7 +567,7 @@ function build() {
   const window = make("SBFTouchPassThroughWindow").call("initWithWindowScene:role:debugName:", scene, null, "PullOver");
   ui = { window, scene, hidden: true, target: make(TARGET) };
   window.setHidden_(true);
-  window.call("setFrame:", [0, 0, W, H]);
+  window.call("setBounds:", [0, 0, W, H]);
   window.call("setWindowLevel:", 1999);                       // below alerts
   window.setBackgroundColor_(color("clearColor"));
   whenGone(window, "setHidden:", 1);
@@ -563,6 +583,7 @@ function build() {
   window.addSubview_(ui.slider);
 
   ui.content = make("UIView").call("initWithFrame:", [0, 0, 0, 0]);
+  ui.content.setHidden_(true);
   ui.content.setBackgroundColor_(color("secondarySystemBackgroundColor"));
   ui.content.layer().call("setCornerRadius:", 12);
   ui.content.setClipsToBounds_(true);
@@ -605,6 +626,7 @@ function build() {
   pin(state.call("stringForKey:", "pinned") || "com.apple.MobileSMS");
   updateVisibility(locked());
   startIdle();
+  verifyRotation();
   log("PullOver Pro", VERSION, "ready, screen", W + " x " + H);
 }
 
@@ -654,6 +676,7 @@ function panned(recognizer) {
   const toward = left() ? 1 : -1, pulled = moved[0] * toward, progress = clamp((open ? 1 : 0) + pulled / travel(), 0, 1);
   if (!open && pulled < -8) setNubbed(true); else if (pulled > 0) setNubbed(false);
   if (!ended && !cancelled) {
+    ui.content.setHidden_(!open && progress <= 0);
     move(progress);
     if (!open && !drag.loading && pulled > 8) {               // ready by the time it is let go
       drag.loading = true;
@@ -675,6 +698,7 @@ hook("SBWallpaperController", "activeInterfaceOrientationDidChangeToOrientation:
   if (to >= 1 && to <= 4) {
     panelOrientation = Number(to);
     rotatePanel(to >= 3);
+    if (ui) verifyRotation();
     if (hosted && !(landscape && pref("hideInLandscape"))) inTurn(() => orientHosted(hosted, false));
   }
   if (ui) updateVisibility(locked());
